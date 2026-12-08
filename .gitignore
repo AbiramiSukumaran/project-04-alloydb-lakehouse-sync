@@ -1,0 +1,27 @@
+# Environment & secrets (NEVER commit!)
+.env
+.env.*
+!.env.example
+credentials/
+secrets/
+*.key
+*.pem
+alloydb-auth-proxy
+
+# Generated local staging data
+data/generated/
+*.parquet
+sql/rendered/
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# OS & IDE
+.DS_Store
+.idea/
+.vscode/
+*.swp
