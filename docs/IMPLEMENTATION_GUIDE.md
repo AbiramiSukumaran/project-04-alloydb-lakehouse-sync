@@ -87,9 +87,10 @@ pip install -r requirements.txt
 ./infra/03_prepare_euc_iceberg_catalog.sh
 ```
 
-Why a companion `end-user` catalog (`auraretail_lakehouse_euc`)?
+Why a companion `end-user` catalog (`auraretail_lakehouse_euc`) and BigQuery serving tables?
 - AlloyDB's direct **`USING iceberg` (Preview, PG 18+)** supports **only `end-user` credential mode** (not `vended-credentials`) and un-migrated Parquet tables without Iceberg v2 delete files.
-- Meanwhile, Part 3's evolved `auraretail_lakehouse` (`vended-credentials`) stays intact and is queried live via **Pattern 1 (`bigquery_fdw`)** and **Pattern 2 (`alloydb_sync`)**!
+- `alloydb_sync` streams via the BigQuery Storage Read API (rejecting logical BigQuery views) and parses strictly 3-part `project.dataset.table` names (rejecting 4-part `project.catalog.namespace.table`), so this script also runs `sql/00_bq_materialize_sync_sources.sql` to create `vip_fulfillment_risk_snapshot` and `warehouse_inventory_snapshot`.
+- Meanwhile, Part 3's evolved `auraretail_lakehouse` (`vended-credentials`) stays intact and is queried live via **Pattern 1 (`bigquery_fdw`)**!
 
 ---
 
@@ -109,28 +110,29 @@ Choose **Option A (AlloyDB Studio UI — zero proxy)** OR **Option B (Cloud Shel
    - `sql/rendered/03_pattern2_alloydb_sync.sql` *(Run `CREATE EXTENSION IF NOT EXISTS alloydb_sync CASCADE;` alone first so it commits in its own transaction! Poll `alloydb_sync.job_status` until finished, then run the uncommented `ALTER`/`UPDATE` block on `vip_reroute_queue`.)*
    - `sql/rendered/04_pattern3_direct_iceberg_tam.sql`
    - `sql/rendered/05_part5_agent_ready_views.sql`
+   - `sql/rendered/06_verify_part4_end_to_end.sql` *(Pure-SQL benchmark table + `ColumnarScan` check — zero proxy required!)*
 
-### Option B — CLI via AlloyDB Auth Proxy (Recommended for Full CSV Load & Benchmark)
+### Option B — CLI via AlloyDB Auth Proxy (Optional Automation)
 1. Download AlloyDB Auth Proxy in Cloud Shell (once):
    ```bash
    curl -fsSL -o alloydb-auth-proxy \
-     https://storage.googleapis.com/alloydb-auth-proxy/v1.12.0/alloydb-auth-proxy.linux.amd64
+     https://storage.googleapis.com/alloydb-auth-proxy/v1.18.0/alloydb-auth-proxy.linux.amd64
    chmod +x alloydb-auth-proxy
    ```
 2. Start the proxy in a second terminal tab (or background):
    ```bash
-   source .env
+   set -a && source .env && set +a
    ./alloydb-auth-proxy \
      "projects/${PROJECT_ID}/locations/${REGION}/clusters/${ALLOYDB_CLUSTER_ID}/instances/${ALLOYDB_INSTANCE_ID}" \
      --public-ip --port=5432
    ```
-3. Run the automated SQL suite (loads all 120 customers + 40 carts, runs SQL 01–05, polls `alloydb_sync.job_status`, updates writable `vip_reroute_queue`):
+3. Run the automated SQL suite (loads all 120 customers + 40 carts, runs SQL 01–06, polls `alloydb_sync.job_status`, updates writable `vip_reroute_queue`):
    ```bash
-   source .env && python3 scripts/02_run_sql_suite.py
+   python3 scripts/02_run_sql_suite.py
    ```
 4. *(Optional)* Test live Columnar Engine cache refresh after appending a new Iceberg snapshot:
    ```bash
-   source .env && python3 scripts/01_seed_euc_iceberg_table.py --append-demo-rows 250
+   python3 scripts/01_seed_euc_iceberg_table.py --append-demo-rows 250
    ```
    Then run in AlloyDB Studio or `psql`:
    ```sql
@@ -142,8 +144,15 @@ Choose **Option A (AlloyDB Studio UI — zero proxy)** OR **Option B (Cloud Shel
 
 ## Step 6 — Run End-to-End Verification & Latency Benchmark
 
+### Recommended (Zero Proxy — Pure SQL in AlloyDB Studio UI)
+Run **`sql/06_verify_part4_end_to_end.sql`** (or `sql/rendered/06_verify_part4_end_to_end.sql`) directly in **AlloyDB Studio UI**:
+```sql
+SELECT * FROM public.verify_part4_end_to_end();
+```
+
+### Optional (Only if already running AlloyDB Auth Proxy from Option B)
 ```bash
-source .env && python3 scripts/03_verify_part4_end_to_end.py
+python3 scripts/03_verify_part4_end_to_end.py
 ```
 
 Confirms:

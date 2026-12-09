@@ -36,6 +36,25 @@ from pathlib import Path
 REST_ENDPOINT = "https://biglake.googleapis.com/iceberg/v1/restcatalog"
 
 
+def load_dotenv() -> None:
+    """Loads repo-root .env into os.environ without overwriting explicit exports."""
+    env_path = Path(__file__).resolve().parent.parent / ".env"
+    if not env_path.is_file():
+        return
+    for raw in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):].strip()
+        key, val = line.split("=", 1)
+        key, val = key.strip(), val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        if key:
+            os.environ.setdefault(key, val)
+
+
 def load_euc_catalog(project_id: str, catalog_id: str):
     import google.auth
     import google.auth.transport.requests
@@ -280,6 +299,7 @@ def append_demo_snapshot(catalog, namespace: str, count: int) -> None:
 
 
 def main() -> None:
+    load_dotenv()
     parser = argparse.ArgumentParser(description="Seed clean append-only Iceberg tables for AlloyDB USING iceberg.")
     parser.add_argument("--data-dir", default="data/generated", help="Directory containing generated CSVs")
     parser.add_argument("--recreate", action="store_true", help="Drop & recreate existing tables cleanly")

@@ -46,3 +46,9 @@ Read this reference only when encountering an error during the lab.
 12. **Need to drop a database with recent `alloydb_sync` activity:**
     - **Cause:** The `job_tracker` background worker stays connected for 10 seconds after activity (or continuously while periodic sync tables exist).
     - **Fix:** Delete all sync tables via `alloydb_sync.delete_bq_sync_table(...)` and wait 10s, or run `DROP DATABASE <name> WITH (FORCE);`.
+13. **`alloydb_sync.job_status` shows `FAILED` with `non-table entities cannot be read with the storage API`:**
+    - **Cause:** `alloydb_sync` streams data through the BigQuery Storage Read API, which cannot directly read a logical BigQuery `VIEW` (such as `auraretail_ds.v_vip_fulfillment_risk`).
+    - **Fix:** Materialize the view into a native BigQuery table first (`CREATE OR REPLACE TABLE \`<PROJECT>.auraretail_ds.vip_fulfillment_risk_snapshot\` AS SELECT * FROM \`<PROJECT>.auraretail_ds.v_vip_fulfillment_risk\`;` — included in `sql/00_bq_materialize_sync_sources.sql`), then re-run `alloydb_sync.import_bq_table(...)` with `on_exists = 'replace'`.
+14. **`alloydb_sync.job_status` shows `FAILED` with `Invalid project ID '<project>.<catalog>'`:**
+    - **Cause:** `alloydb_sync` parses the source identifier strictly as a 3-part `project.dataset.table` string; passing a 4-part BigLake Iceberg identifier (`project.catalog.namespace.table`) causes the parser to treat `<project>.<catalog>` as the project ID.
+    - **Fix:** Materialize the 4-part Iceberg table into a 3-part native BigQuery serving table first (`sql/00_bq_materialize_sync_sources.sql` → `auraretail_ds.warehouse_inventory_snapshot`), remove any failed sync registration via `SELECT alloydb_sync.delete_bq_sync_table('public.warehouse_inventory_mirror');`, and re-run `alloydb_sync.create_bq_sync_table(...)` against the 3-part table.

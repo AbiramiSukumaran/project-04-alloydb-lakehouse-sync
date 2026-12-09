@@ -11,8 +11,10 @@
 set -euo pipefail
 
 if [[ -f ".env" ]]; then
+  set -a
   # shellcheck disable=SC1091
   source ".env"
+  set +a
 fi
 
 PROJECT_ID="${PROJECT_ID:?Set PROJECT_ID in .env or environment}"
@@ -25,7 +27,7 @@ ICEBERG_NAMESPACE="${ICEBERG_NAMESPACE:-fulfillment}"
 ALLOYDB_CLUSTER_ID="${ALLOYDB_CLUSTER_ID:-auraretail-pg18-cluster}"
 PRINCIPAL_EMAIL="${PRINCIPAL_EMAIL:?Set PRINCIPAL_EMAIL (e.g., user:you@example.com)}"
 
-echo "==> [1/4] Verifying GCS warehouse bucket gs://${GCS_LAKEHOUSE_BUCKET} (${BQ_LOCATION})..."
+echo "==> [1/5] Verifying GCS warehouse bucket gs://${GCS_LAKEHOUSE_BUCKET} (${BQ_LOCATION})..."
 if gcloud storage buckets describe "gs://${GCS_LAKEHOUSE_BUCKET}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
   echo "    Reusing existing bucket gs://${GCS_LAKEHOUSE_BUCKET} (writing companion tables under /euc_warehouse/)."
 else
@@ -54,7 +56,7 @@ if [[ -n "${CLUSTER_SA}" ]]; then
   echo "    Granted roles/storage.objectViewer to AlloyDB Cluster SA (${CLUSTER_SA})."
 fi
 
-echo "==> [2/4] Creating companion BigLake Iceberg REST Catalog '${EUC_LAKEHOUSE_CATALOG_ID}' (credential-mode=end-user)..."
+echo "==> [2/5] Creating companion BigLake Iceberg REST Catalog '${EUC_LAKEHOUSE_CATALOG_ID}' (credential-mode=end-user)..."
 if gcloud biglake iceberg catalogs describe "${EUC_LAKEHOUSE_CATALOG_ID}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
   echo "    Catalog '${EUC_LAKEHOUSE_CATALOG_ID}' already exists; continuing."
 else
@@ -76,13 +78,29 @@ else
     --project="${PROJECT_ID}"
 fi
 
-echo "==> [3/4] Generating deterministic operational storefront & append-only Iceberg CSVs..."
+echo "==> [3/5] Generating deterministic operational storefront & append-only Iceberg CSVs..."
 python3 data/generate_storefront_ops_data.py --output-dir data/generated --seed 42
 
-echo "==> [4/4] Seeding clean append-only Apache Iceberg tables via PyIceberg (end-user mode)..."
+echo "==> [4/5] Seeding clean append-only Apache Iceberg tables via PyIceberg (end-user mode)..."
 python3 scripts/01_seed_euc_iceberg_table.py --data-dir data/generated
 
+echo "==> Verifying tables exist in '${EUC_LAKEHOUSE_CATALOG_ID}.${ICEBERG_NAMESPACE}'..."
+gcloud biglake iceberg tables list \
+  --namespace="${ICEBERG_NAMESPACE}" \
+  --catalog="${EUC_LAKEHOUSE_CATALOG_ID}" \
+  --project="${PROJECT_ID}"
+
+echo "==> [5/5] Materializing 3-part BigQuery serving tables for Pattern 2 (alloydb_sync)..."
+# alloydb_sync uses the BigQuery Storage Read API (rejects logical views) and
+# requires 3-part `project.dataset.table` names (rejects 4-part Catalog.Namespace).
+sed \
+  -e "s/{{PROJECT_ID}}/${PROJECT_ID}/g" \
+  -e "s/{{BQ_DATASET}}/${BQ_DATASET}/g" \
+  -e "s/{{LAKEHOUSE_CATALOG_ID}}/${LAKEHOUSE_CATALOG_ID}/g" \
+  -e "s/{{ICEBERG_NAMESPACE}}/${ICEBERG_NAMESPACE}/g" \
+  sql/00_bq_materialize_sync_sources.sql | bq query --project_id="${PROJECT_ID}" --use_legacy_sql=false
+
 echo ""
-echo "==> Companion end-user Iceberg catalog ready for AlloyDB USING iceberg!"
+echo "==> Companion end-user Iceberg catalog & BigQuery sync serving tables ready!"
 echo "    Catalog URI pattern: bl://projects/${PROJECT_ID}/catalogs/${EUC_LAKEHOUSE_CATALOG_ID}/databases/${ICEBERG_NAMESPACE}/tables/<table_name>"
 echo "    NOTE: AlloyDB URI uses 'databases/' (not 'namespaces/')."

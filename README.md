@@ -24,10 +24,10 @@ In **Part 4**, AuraRetail bridges **analytics → live operational action** insi
 | # | Pattern | Mechanism | Reads From | Freshness & Mode | Why We Use It in AuraRetail |
 |---|---|---|---|---|---|
 | **1** | **Live Lakehouse Federation** | `bigquery_fdw` (`bigquery_server`) | Part 3's `auraretail_ds.v_vip_fulfillment_risk` & 4-part `auraretail_lakehouse.fulfillment.partner_shipments` (`vended-credentials`) | **Real-time**, read-only, pushdown to BigQuery | Supports `vended-credentials` catalogs, governed BigQuery views, and schema-evolved Iceberg tables (`priority_reroute_eligible`, `restock_eta_days`) in place. |
-| **2** | **Managed Table Sync** | `alloydb_sync` *(PG 18 only)* | `v_vip_fulfillment_risk` (one-time) & 4-part `warehouse_inventory` (periodic) | **One-time writable copy** (`import_bq_table`) + **1-hour periodic mirror** (`create_bq_sync_table`) | Gives checkout sub-millisecond local reads on `warehouse_inventory_mirror` and lets support agents **update** live statuses in writable `vip_reroute_queue`. |
+| **2** | **Managed Table Sync** | `alloydb_sync` *(PG 18 only)* | Materialized 3-part BQ tables (`vip_fulfillment_risk_snapshot` & `warehouse_inventory_snapshot`) | **One-time writable copy** (`import_bq_table`) + **1-hour periodic mirror** (`create_bq_sync_table`) | Gives checkout sub-millisecond local reads on `warehouse_inventory_mirror` and lets support agents **update** live statuses in writable `vip_reroute_queue`. |
 | **3** | **Direct Apache Iceberg TAM** | `USING iceberg` + Columnar Engine *(Preview, PG 18+)* | Companion `end-user` BigLake catalog `auraretail_lakehouse_euc` (`bl://.../databases/fulfillment/tables/...`) | **Direct scan** (latest snapshot) + **in-memory `ColumnarScan`** (`google_columnar_engine_add`) | Direct Parquet reads from GCS without routing through BigQuery; sub-second in-memory analytical scans over append-only historical Iceberg data. |
 
-> **Why a companion `end-user` BigLake catalog for Pattern 3?** As documented in Google Cloud's official AlloyDB direct Iceberg Preview docs, `USING iceberg` currently supports **`end-user` credential mode** (not `vended-credentials`) and un-migrated Iceberg schemas with no v2 delete files. Running all three patterns together shows the exact real-world architecture decision matrix instead of hiding Preview constraints!
+> **Why a companion `end-user` BigLake catalog & 3-part BigQuery serving tables?** As verified live on AlloyDB PostgreSQL 18: (1) `USING iceberg` (Preview) supports **`end-user` credential mode** only and un-migrated Parquet schemas without v2 delete files, and (2) `alloydb_sync` streams via the BigQuery Storage Read API (rejecting logical views) and parses strictly 3-part `project.dataset.table` identifiers (rejecting 4-part `project.catalog.namespace.table` strings). Running all three patterns together gives the exact production decision matrix!
 
 ![Live VIP Checkout Rescue: Before vs After](docs/images/vip_checkout_rescue_flow.jpg)
 
@@ -43,22 +43,24 @@ project-04-alloydb-lakehouse-sync/
 ├── infra/
 │   ├── 01_enable_apis_and_psa.sh              # APIs, Private Services Access (VPC peering) & user IAM (--condition=None)
 │   ├── 02_create_alloydb_cluster.sh           # Creates PG 18 cluster + primary instance (all flags set) + cluster SA IAM
-│   ├── 03_prepare_euc_iceberg_catalog.sh      # Creates `end-user` BigLake catalog + seeds append-only Iceberg tables (~5s)
+│   ├── 03_prepare_euc_iceberg_catalog.sh      # Creates `end-user` BigLake catalog, seeds Iceberg + BQ sync tables
 │   └── 99_cleanup.sh                          # Safe teardown of Part 4 resources (preserves Parts 1–3!)
 ├── sql/
+│   ├── 00_bq_materialize_sync_sources.sql     # BigQuery pre-step: 3-part native serving tables for alloydb_sync
 │   ├── 01_setup_operational_storefront.sql    # Live OLTP tables: storefront_customers, live_checkout_carts, interventions
 │   ├── 02_pattern1_bigquery_fdw.sql           # Pattern 1: bigquery_server, least-privilege FDW & live checkout join
 │   ├── 03_pattern2_alloydb_sync.sql           # Pattern 2: import_bq_table (writable) + create_bq_sync_table (1h mirror)
 │   ├── 04_pattern3_direct_iceberg_tam.sql     # Pattern 3: USING iceberg + Columnar Engine (Custom Scan / ColumnarScan)
-│   └── 05_part5_agent_ready_views.sql         # Unified views + transactional `trigger_vip_priority_reroute()` for Part 5
+│   ├── 05_part5_agent_ready_views.sql         # Unified views + transactional `trigger_vip_priority_reroute()` for Part 5
+│   └── 06_verify_part4_end_to_end.sql         # Pure-SQL end-to-end verification & latency benchmark (zero proxy!)
 ├── scripts/
 │   ├── 01_seed_euc_iceberg_table.py           # PyIceberg client (`end-user` mode) seeding append-only Parquet Iceberg tables
-│   ├── 02_run_sql_suite.py                    # Parameterized runner via psycopg: applies SQL 01–05 & polls sync job status
-│   └── 03_verify_part4_end_to_end.py          # Benchmarks FDW vs Sync Mirror vs Direct Iceberg vs ColumnarScan latency
+│   ├── 02_run_sql_suite.py                    # Renders SQL 01–06 for AlloyDB Studio UI (or runs via psycopg + Auth Proxy)
+│   └── 03_verify_part4_end_to_end.py          # Optional CLI benchmark (only needed if using AlloyDB Auth Proxy)
 ├── okf_extension/
 │   └── alloydb_operational_context.md         # OKF v0.2 context extension documenting live AlloyDB operational tables/views
 ├── docs/
-│   ├── IMPLEMENTATION_GUIDE.md                # Step-by-step runbook (AlloyDB Studio UI + Auth Proxy CLI + screenshots)
+│   ├── IMPLEMENTATION_GUIDE.md                # Step-by-step runbook (AlloyDB Studio UI + optional Auth Proxy CLI)
 │   ├── BLOG_POST.md                           # Full publication-ready technical blog post
 │   └── images/                                # Architecture, 3-pattern decision matrix & VIP rescue diagrams
 └── tests/
@@ -80,18 +82,17 @@ cp .env.example .env
 # 2. Provision AlloyDB PostgreSQL 18 cluster & instance (~10–15 min) + bind per-cluster SA IAM
 ./infra/02_create_alloydb_cluster.sh
 
-# 3. Create companion `end-user` BigLake catalog & seed append-only Iceberg tables (~10s)
+# 3. Create companion `end-user` BigLake catalog, seed Iceberg tables & BQ sync serving tables (~10s)
 pip install -r requirements.txt
 ./infra/03_prepare_euc_iceberg_catalog.sh
 
-# 4. Run all 3 SQL patterns (either in AlloyDB Studio UI, or via AlloyDB Auth Proxy + runner script)
-source .env && python3 scripts/02_run_sql_suite.py
-
-# 5. Benchmark FDW vs Local Sync Mirror vs Direct Iceberg vs ColumnarScan
-source .env && python3 scripts/03_verify_part4_end_to_end.py
+# 4. Render SQL 01–06 for AlloyDB Studio UI (zero proxy required!)
+python3 scripts/02_run_sql_suite.py --render-only
+# Run sql/rendered/01..06.sql in Cloud Console -> AlloyDB Studio
+# (06_verify_part4_end_to_end.sql prints the side-by-side latency & ColumnarScan benchmark table!)
 ```
 
-Follow **[`docs/IMPLEMENTATION_GUIDE.md`](docs/IMPLEMENTATION_GUIDE.md)** for **AlloyDB Studio UI** clicks, **AlloyDB Auth Proxy** setup in Cloud Shell, and the complete screenshot capture checklist.
+Follow **[`docs/IMPLEMENTATION_GUIDE.md`](docs/IMPLEMENTATION_GUIDE.md)** for **AlloyDB Studio UI** clicks, optional **AlloyDB Auth Proxy** automation, and the complete screenshot capture checklist.
 
 ---
 

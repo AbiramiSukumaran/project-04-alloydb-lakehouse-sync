@@ -38,7 +38,27 @@ SQL_FILES = [
     "03_pattern2_alloydb_sync.sql",
     "04_pattern3_direct_iceberg_tam.sql",
     "05_part5_agent_ready_views.sql",
+    "06_verify_part4_end_to_end.sql",
 ]
+
+
+def load_dotenv() -> None:
+    """Loads repo-root .env into os.environ without overwriting explicit exports."""
+    env_path = ROOT / ".env"
+    if not env_path.is_file():
+        return
+    for raw in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):].strip()
+        key, val = line.split("=", 1)
+        key, val = key.strip(), val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        if key:
+            os.environ.setdefault(key, val)
 
 
 def load_substitutions() -> dict[str, str]:
@@ -204,6 +224,7 @@ def wait_for_sync_jobs(conn, timeout_sec: int = 180) -> None:
 
 
 def main() -> None:
+    load_dotenv()
     parser = argparse.ArgumentParser(description="Render or execute Project 4 SQL files against AlloyDB PG 18.")
     parser.add_argument(
         "--render-only",
@@ -218,7 +239,7 @@ def main() -> None:
     rendered = render_sql_files(subs)
     print(f"==> Rendered {len(rendered)} SQL files into {RENDERED_DIR}/ (gitignored).")
     if args.render_only:
-        print("    Copy-paste sql/rendered/01..05.sql directly into AlloyDB Studio UI.")
+        print("    Copy-paste sql/rendered/01..06.sql directly into AlloyDB Studio UI.")
         return
 
     try:
@@ -269,6 +290,7 @@ def main() -> None:
 
         run_statements(conn, "04 Pattern 3: USING iceberg + Columnar Engine", rendered["04_pattern3_direct_iceberg_tam.sql"])
         run_statements(conn, "05 Unified View & Part 5 Agent Function", rendered["05_part5_agent_ready_views.sql"])
+        run_statements(conn, "06 End-to-End Verification & Latency Benchmark", rendered["06_verify_part4_end_to_end.sql"])
 
     print("\n==> Project 4 SQL suite completed successfully!")
 

@@ -11,34 +11,44 @@
 --   * Run `CREATE EXTENSION IF NOT EXISTS alloydb_sync CASCADE;` in its OWN
 --     committed transaction before calling sync functions!
 --
+-- IMPORTANT (Live-verified Storage Read API & 3-part naming rules):
+--   * `alloydb_sync` uses the BigQuery Storage Read API, which rejects logical
+--     BigQuery VIEWs (`non-table entities cannot be read with the storage API`).
+--   * `alloydb_sync` parses the source string as 3-part `project.dataset.table`
+--     and rejects 4-part `project.catalog.namespace.table` names.
+--   * Run `sql/00_bq_materialize_sync_sources.sql` in BigQuery first to create
+--     the 3-part native serving tables `vip_fulfillment_risk_snapshot` and
+--     `warehouse_inventory_snapshot`!
+--
 -- Demonstrates BOTH sync modes:
 --   A. One-time writable import (`import_bq_table`) -> `public.vip_reroute_queue`
 --      Editable local table so support/ops agents can update dispatch statuses.
 --   B. Periodic read-only mirror (`create_bq_sync_table`) -> `public.warehouse_inventory_mirror`
 --      Refreshes automatically every '1 hour' (single whole unit < 24h) from
---      Part 3's 4-part Apache Iceberg table (`Catalog.Namespace.Table`)!
+--      the materialized BigQuery serving table!
 -- =============================================================================
 
 -- Step 1: Must execute in its own committed transaction (per official best practice)
 CREATE EXTENSION IF NOT EXISTS alloydb_sync CASCADE;
 
--- Step 2A: One-time writable import of governed VIP risk view -> public.vip_reroute_queue
+-- Step 2A: One-time writable import of materialized VIP risk table -> public.vip_reroute_queue
 -- Returns a job UUID that can be tracked inside `alloydb_sync.job_status`
 SELECT alloydb_sync.import_bq_table(
-  '{{PROJECT_ID}}.{{BQ_DATASET}}.v_vip_fulfillment_risk',
+  '{{PROJECT_ID}}.{{BQ_DATASET}}.vip_fulfillment_risk_snapshot',
   'public.vip_reroute_queue',
   'replace',
   ARRAY['order_id']
 ) AS one_time_import_job_id;
 
--- Step 2B: Periodic read-only mirror of Part 3's 4-part Iceberg `warehouse_inventory`
+-- Step 2B: Periodic read-only mirror of materialized warehouse_inventory -> public.warehouse_inventory_mirror
 -- CRITICAL RULES:
+--   * Source MUST be a 3-part native BigQuery table (`project.dataset.table`).
 --   * `refresh_interval` MUST be a single whole unit (e.g., '1 hour', NOT '90 minutes').
 --   * `on_exists` SHOULD be 'replace' so scheduled refreshes update the table cleanly.
 --   * Always delete via `alloydb_sync.delete_bq_sync_table('public.warehouse_inventory_mirror')`
 --     — NEVER raw `DROP TABLE` (which leaves orphaned background scheduler hooks!).
 SELECT alloydb_sync.create_bq_sync_table(
-  '{{PROJECT_ID}}.{{LAKEHOUSE_CATALOG_ID}}.{{ICEBERG_NAMESPACE}}.warehouse_inventory',
+  '{{PROJECT_ID}}.{{BQ_DATASET}}.warehouse_inventory_snapshot',
   'public.warehouse_inventory_mirror',
   '1 hour'::interval,
   'replace',

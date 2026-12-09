@@ -119,6 +119,11 @@ def check_shell_scripts() -> None:
 
 def check_sql_files() -> None:
     expected = {
+        "00_bq_materialize_sync_sources.sql": [
+            "vip_fulfillment_risk_snapshot",
+            "warehouse_inventory_snapshot",
+            "v_vip_fulfillment_risk",
+        ],
         "01_setup_operational_storefront.sql": [
             "public.storefront_customers",
             "public.live_checkout_carts",
@@ -136,6 +141,8 @@ def check_sql_files() -> None:
             "CREATE EXTENSION IF NOT EXISTS alloydb_sync CASCADE",
             "alloydb_sync.import_bq_table",
             "alloydb_sync.create_bq_sync_table",
+            "vip_fulfillment_risk_snapshot",
+            "warehouse_inventory_snapshot",
             "alloydb_sync.job_status",
             "alloydb_sync.delete_bq_sync_table",
             "'1 hour'::interval",
@@ -154,6 +161,12 @@ def check_sql_files() -> None:
             "FIN-POL-2026-04",
             "CART-2026-0001",
         ],
+        "06_verify_part4_end_to_end.sql": [
+            "public.verify_part4_end_to_end",
+            "clock_timestamp()",
+            "g_columnar_relations",
+            "ColumnarScan",
+        ],
     }
     for fname, tokens in expected.items():
         path = ROOT / "sql" / fname
@@ -169,6 +182,9 @@ def check_sql_files() -> None:
     p5_sql = (ROOT / "sql" / "05_part5_agent_ready_views.sql").read_text(encoding="utf-8")
     stmts = runner.split_statements(p5_sql)
     assert len(stmts) == 5, f"Expected 5 statements in 05_part5_agent_ready_views.sql, parsed {len(stmts)}"
+    p6_sql = (ROOT / "sql" / "06_verify_part4_end_to_end.sql").read_text(encoding="utf-8")
+    stmts6 = runner.split_statements(p6_sql)
+    assert len(stmts6) == 2, f"Expected 2 statements in 06_verify_part4_end_to_end.sql, parsed {len(stmts6)}"
 
     print(f"[PASS] SQL files verified ({len(expected)} files, all 3 AlloyDB PG 18 patterns + PL/pgSQL splitter)")
 
