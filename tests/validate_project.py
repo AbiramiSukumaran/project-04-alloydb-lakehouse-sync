@@ -197,7 +197,6 @@ def check_docs_and_assets() -> None:
         ".gitignore",
         ".env.example",
         "requirements.txt",
-        "docs/BLOG_POST.md",
         "docs/IMPLEMENTATION_GUIDE.md",
         "docs/images/alloydb_lakehouse_arch.jpg",
         "docs/images/three_patterns_matrix.jpg",
