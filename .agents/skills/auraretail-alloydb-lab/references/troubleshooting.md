@@ -52,3 +52,6 @@ Read this reference only when encountering an error during the lab.
 14. **`alloydb_sync.job_status` shows `FAILED` with `Invalid project ID '<project>.<catalog>'`:**
     - **Cause:** `alloydb_sync` parses the source identifier strictly as a 3-part `project.dataset.table` string; passing a 4-part BigLake Iceberg identifier (`project.catalog.namespace.table`) causes the parser to treat `<project>.<catalog>` as the project ID.
     - **Fix:** Materialize the 4-part Iceberg table into a 3-part native BigQuery serving table first (`sql/00_bq_materialize_sync_sources.sql` → `auraretail_ds.warehouse_inventory_snapshot`), remove any failed sync registration via `SELECT alloydb_sync.delete_bq_sync_table('public.warehouse_inventory_mirror');`, and re-run `alloydb_sync.create_bq_sync_table(...)` against the 3-part table.
+15. **`gcloud` or `bq` command not found (running locally without Google Cloud SDK):**
+    - **Cause:** The `infra/*.sh` setup scripts require `gcloud` and `bq` CLIs, which are not installed by default on local machines (especially Windows).
+    - **Fix:** Run the lab in **Google Cloud Shell** (`https://console.cloud.google.com`), where `gcloud`, `bq`, and `python3` are pre-installed, or install the Google Cloud CLI locally and run `gcloud auth login`.
