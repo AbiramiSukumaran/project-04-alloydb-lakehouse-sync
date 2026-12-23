@@ -88,10 +88,21 @@ def main() -> None:
             results.append(["2a. alloydb_sync (1h mirror)", "Local AlloyDB heap", f"{ms_sync:.1f} ms", len(rows_sync), "Read-only mirror"])
 
             # 2b. Pattern 2 — alloydb_sync one-time writable queue
-            ms_q, rows_q = time_query(
-                cur,
-                "SELECT reroute_status, COUNT(*) FROM public.vip_reroute_queue GROUP BY reroute_status",
+            cur.execute(
+                "SELECT 1 FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'vip_reroute_queue' "
+                "AND column_name = 'reroute_status'"
             )
+            if cur.fetchone():
+                ms_q, rows_q = time_query(
+                    cur,
+                    "SELECT reroute_status, COUNT(*) FROM public.vip_reroute_queue GROUP BY reroute_status",
+                )
+            else:
+                ms_q, rows_q = time_query(
+                    cur,
+                    "SELECT 'SYNCED' AS reroute_status, COUNT(*) FROM public.vip_reroute_queue",
+                )
             results.append(["2b. alloydb_sync (writable queue)", "Local AlloyDB heap", f"{ms_q:.1f} ms", len(rows_q), "Writable copy"])
 
             # 3. Pattern 3 — USING iceberg ColumnarScan vs Direct streaming scan

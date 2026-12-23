@@ -20,7 +20,7 @@
 -- =============================================================================
 
 -- 1. Mount `carrier_sla_metrics` directly via `USING iceberg` (read-only)
-DROP TABLE IF EXISTS public.carrier_sla_metrics_iceberg;
+DROP TABLE IF EXISTS public.carrier_sla_metrics_iceberg CASCADE;
 CREATE TABLE public.carrier_sla_metrics_iceberg (
   carrier_id             TEXT,
   carrier_name           TEXT,
