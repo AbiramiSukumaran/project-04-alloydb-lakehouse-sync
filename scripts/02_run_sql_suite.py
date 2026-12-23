@@ -100,6 +100,7 @@ def split_statements(sql_text: str) -> list[str]:
         nxt = sql_text[i + 1] if i + 1 < n else ""
         if not in_single and not in_dollar and ch == "-" and nxt == "-":
             end = sql_text.find("\n", i)
+            buf.append("\n")
             i = n if end == -1 else end + 1
             continue
         if not in_single and ch == "$" and nxt == "$":
@@ -200,6 +201,11 @@ def load_csvs_if_present(conn, data_dir: Path) -> None:
 
 def wait_for_sync_jobs(conn, timeout_sec: int = 180) -> None:
     print(f"\n==> Polling alloydb_sync.job_status (timeout={timeout_sec}s)...")
+    with conn.cursor() as cur:
+        cur.execute("SELECT import_id, status FROM alloydb_sync.job_status")
+        initial_failed = {
+            r[0] for r in cur.fetchall() if str(r[1]).upper() in ("FAILED", "ERROR")
+        }
     deadline = time.monotonic() + timeout_sec
     while time.monotonic() < deadline:
         with conn.cursor() as cur:
@@ -209,10 +215,12 @@ def wait_for_sync_jobs(conn, timeout_sec: int = 180) -> None:
             )
             rows = cur.fetchall()
         active = [r for r in rows if str(r[1]).upper() in ("QUEUED", "RUNNING", "PENDING")]
-        failed = [r for r in rows if str(r[1]).upper() in ("FAILED", "ERROR")]
-        if failed:
-            print(f"    [WARN] Failed sync job(s) detected: {failed}")
-            return
+        new_failed = [
+            r for r in rows
+            if str(r[1]).upper() in ("FAILED", "ERROR") and r[0] not in initial_failed
+        ]
+        if new_failed:
+            raise RuntimeError(f"alloydb_sync job(s) failed: {new_failed}")
         if rows and not active:
             print(f"    [OK] All {len(rows)} sync job(s) finished!")
             for r in rows[:6]:
@@ -220,7 +228,7 @@ def wait_for_sync_jobs(conn, timeout_sec: int = 180) -> None:
             return
         print(f"    Waiting... ({len(active)} active job(s))")
         time.sleep(5)
-    print("    [WARN] Timed out waiting for sync jobs; check alloydb_sync.job_status manually.")
+    raise TimeoutError("Timed out waiting for alloydb_sync jobs to finish; check alloydb_sync.job_status manually.")
 
 
 def main() -> None:

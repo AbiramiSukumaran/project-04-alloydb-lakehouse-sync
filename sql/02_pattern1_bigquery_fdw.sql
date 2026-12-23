@@ -30,9 +30,9 @@ CREATE SERVER IF NOT EXISTS bigquery_server
 
 -- Least-privilege best practice: restrict foreign server usage from PUBLIC
 REVOKE USAGE ON FOREIGN SERVER bigquery_server FROM PUBLIC;
-GRANT USAGE ON FOREIGN SERVER bigquery_server TO {{ALLOYDB_USER}};
+GRANT USAGE ON FOREIGN SERVER bigquery_server TO "{{ALLOYDB_USER}}";
 
-CREATE USER MAPPING IF NOT EXISTS FOR {{ALLOYDB_USER}}
+CREATE USER MAPPING IF NOT EXISTS FOR "{{ALLOYDB_USER}}"
   SERVER bigquery_server;
 
 -- 1. Foreign table over Part 3's governed BigQuery view (`v_vip_fulfillment_risk`)
